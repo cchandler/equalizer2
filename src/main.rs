@@ -109,17 +109,12 @@ fn main() -> anyhow::Result<()> {
     );
     text.draw(&mut display).expect("Should have drawn");
 
+    /// Audio processing settings.
     const SAMPLE_RATE: u32 = 44_100;
+    /// How many samples the ADC driver will accumulate
+    /// via DMA before yielding.
     const FRAME_COUNT: usize = 512;
-    let config = AdcContConfig::default()
-        .frames_count(FRAME_COUNT)
-        .sample_freq(Hertz(SAMPLE_RATE));
-    let adc_1_channel_7 = Attenuated::db11(peripherals.pins.gpio8);
-    let mut adc =
-        AdcContDriver::new(peripherals.adc1, &config, adc_1_channel_7).expect("init adccontdriver");
-    adc.start().expect("Start ADC continuous driver");
-    let mut samples = [AdcMeasurement::default(); 512];
-
+    /// Center frequencies of the 32 bands in Hz.
     pub const VIS_BAND_CENTERS_HZ: [f32; 32] = [
         22.279477,
         27.647445,
@@ -154,23 +149,42 @@ fn main() -> anyhow::Result<()> {
         14467.883255,
         17953.742649,
     ];
+    /// Goertzel r coefficients for each band. Generated via
+    /// Constant-Q filter bank.
+    pub const VIS_BAND_R_VALUES_44100: [f32; 32] = [
+        0.999310, 0.999143, 0.998937, 0.998681, 0.998363, 0.997968, 0.997478, 0.996871, 0.996117,
+        0.995182, 0.994022, 0.992583, 0.990797, 0.988581, 0.985831, 0.982420, 0.978190, 0.972943,
+        0.966437, 0.958371, 0.948386, 0.936010, 0.920672, 0.901639, 0.878052, 0.848821, 0.812555,
+        0.767511, 0.711614, 0.642346, 0.556403, 0.450012,
+    ];
+    /// How loud the visualization should be.
+    const VISUALIZATION_GAIN: f32 = 30.0;
+    /// End Settings.
+    let config = AdcContConfig::default()
+        .frames_count(FRAME_COUNT)
+        .sample_freq(Hertz(SAMPLE_RATE));
+    let adc_1_channel_7 = Attenuated::db11(peripherals.pins.gpio8);
+    let mut adc =
+        AdcContDriver::new(peripherals.adc1, &config, adc_1_channel_7).expect("init adccontdriver");
+    adc.start().expect("Start ADC continuous driver");
+    let mut samples = [AdcMeasurement::default(); 512];
 
     let steps = VIS_BAND_CENTERS_HZ.len();
     let mut goertzel_vec: Vec<GoertzelIIR> = Vec::with_capacity(steps);
 
-    for step in VIS_BAND_CENTERS_HZ {
-        let g = GoertzelIIR::new(SAMPLE_RATE, step, 0.96);
+    for (idx, step) in VIS_BAND_CENTERS_HZ.iter().enumerate() {
+        let g = GoertzelIIR::new(SAMPLE_RATE, *step, VIS_BAND_R_VALUES_44100[idx]);
         goertzel_vec.push(g);
     }
 
+    // This is about as short as we can make the sleep loop without
+    // getting hitting the watchdog timeout.
     const SLEEP_DURATION: Duration = Duration::from_millis(10);
 
     let mut normalized_magnitudes: Vec<f32> = Vec::with_capacity(steps);
     for _ in 0..steps {
         normalized_magnitudes.push(0.0);
     }
-
-    const VISUALIZATION_GAIN: f32 = 60.0;
 
     display.clear(Rgb565::BLACK).expect("Display to clear");
 
@@ -215,14 +229,13 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
-        // 5. Calculate Magnitudes (ONCE per frame)
+        // Calculate Magnitudes (ONCE per frame)
         // Only ask for the result when we are ready to draw.
         for (i, g) in goertzel_vec.iter().enumerate() {
-            // Use magnitude() directly to see raw values, or normalized() if trusted
             normalized_magnitudes[i] = g.magnitude_normalized() * VISUALIZATION_GAIN;
         }
 
-        // 6. Visualization
+        // Visualization
         draw_equalizer(&mut display, &normalized_magnitudes).expect("Display to draw");
 
         // Put this thread to sleep so the watchdog doesn't reset us.
