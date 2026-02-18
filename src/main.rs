@@ -1,27 +1,27 @@
-use std::f32::consts::PI;
-use std::thread::sleep;
-use std::time::Duration;
 use embedded_graphics::mono_font::ascii::FONT_10X20;
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::prelude::Primitive;
 use embedded_graphics::primitives::PrimitiveStyleBuilder;
 use embedded_graphics::text::{Alignment, Text};
-use embedded_graphics_core::Drawable;
 use embedded_graphics_core::pixelcolor::Rgb565;
 use embedded_graphics_core::prelude::{DrawTarget, OriginDimensions, Point, RgbColor, Size};
 use embedded_graphics_core::primitives::Rectangle;
+use embedded_graphics_core::Drawable;
 use esp_idf_svc::eventloop::EspSystemEventLoop;
+use esp_idf_svc::hal::adc::{AdcContConfig, AdcContDriver, AdcMeasurement, Attenuated};
 use esp_idf_svc::hal::gpio::{AnyIOPin, Gpio40, Gpio41, Output, PinDriver, Pull};
 use esp_idf_svc::hal::prelude::{Hertz, Peripherals};
-use esp_idf_svc::hal::{delay, spi};
-use esp_idf_svc::hal::adc::{AdcContConfig, AdcContDriver, AdcMeasurement, Attenuated};
 use esp_idf_svc::hal::spi::{SpiDeviceDriver, SpiDriver};
+use esp_idf_svc::hal::{delay, spi};
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use log::info;
-use mipidsi::{Builder, Display};
 use mipidsi::interface::SpiInterface;
 use mipidsi::models::ST7789;
 use mipidsi::options::{ColorInversion, Orientation, Rotation};
+use mipidsi::{Builder, Display};
+use std::f32::consts::PI;
+use std::thread::sleep;
+use std::time::Duration;
 
 fn main() -> anyhow::Result<()> {
     // It is necessary to call this function once. Otherwise, some patches to the runtime
@@ -30,8 +30,6 @@ fn main() -> anyhow::Result<()> {
 
     // Bind the log crate to the ESP Logging facilities
     esp_idf_svc::log::EspLogger::initialize_default();
-
-    log::info!("Hello, world!");
 
     let peripherals = Peripherals::take().expect("Peripherals to be available");
 
@@ -46,9 +44,6 @@ fn main() -> anyhow::Result<()> {
     let sclk = peripherals.pins.gpio36;
     let sdo = peripherals.pins.gpio35; // Mosi
     let sdi = peripherals.pins.gpio37; // miso
-
-    let co2_sda: AnyIOPin = peripherals.pins.gpio3.into();
-    let co2_scl: AnyIOPin = peripherals.pins.gpio4.into();
 
     let mut d0_button = PinDriver::input(peripherals.pins.gpio0).expect("pin to be available");
     let mut d1_button = PinDriver::input(peripherals.pins.gpio1).expect("pin to be available");
@@ -84,7 +79,7 @@ fn main() -> anyhow::Result<()> {
         &spi::SpiDriverConfig::new().dma(spi::Dma::Disabled),
         &spi::SpiConfig::new().baudrate(Hertz(10_000_000)),
     )
-        .expect("SpiDeviceDriver to work");
+    .expect("SpiDeviceDriver to work");
 
     let buffer = Box::leak(Box::new([0_u8; 512]));
     let di = SpiInterface::new(spi, tft_dc, buffer);
@@ -102,7 +97,6 @@ fn main() -> anyhow::Result<()> {
         .init(&mut delay::Ets)
         .expect("All to initialize");
 
-    log::info!("Display size: {:?}", display.size());
     display.clear(Rgb565::BLACK).expect("Display to clear");
 
     let style = MonoTextStyle::new(&FONT_10X20, Rgb565::GREEN);
@@ -116,82 +110,106 @@ fn main() -> anyhow::Result<()> {
     text.draw(&mut display).expect("Should have drawn");
 
     const SAMPLE_RATE: u32 = 44_100;
-    const FRAME_COUNT:usize = 128;
-    let config = AdcContConfig::default().frames_count(FRAME_COUNT).sample_freq(Hertz(SAMPLE_RATE));
+    const FRAME_COUNT: usize = 512;
+    let config = AdcContConfig::default()
+        .frames_count(FRAME_COUNT)
+        .sample_freq(Hertz(SAMPLE_RATE));
     let adc_1_channel_7 = Attenuated::db11(peripherals.pins.gpio8);
-    let mut adc = AdcContDriver::new(peripherals.adc1, &config, adc_1_channel_7).expect("init adccontdriver");
+    let mut adc =
+        AdcContDriver::new(peripherals.adc1, &config, adc_1_channel_7).expect("init adccontdriver");
     adc.start().expect("Start ADC continuous driver");
     let mut samples = [AdcMeasurement::default(); 512];
-    // let bin_width_hz = SAMPLE_RATE as f32 / FRAME_COUNT as f32;
-    // The 1024 is the data points of entry into the FFT.
 
-    let band_hz = 624.0_f32;
-    let steps = (20_000.0 / band_hz).round() as usize;
-    let mut goertzel_vec : Vec<GoertzelIIR> = Vec::with_capacity(steps);
     pub const VIS_BAND_CENTERS_HZ: [f32; 32] = [
-        22.279477, 27.647445, 34.308758, 42.575033,
-        52.832966, 65.562423, 81.358886, 100.961314,
-        125.286707, 155.473006, 192.932324, 239.417006,
-        297.101603, 368.684598, 457.514640, 567.747193,
-        704.538930, 874.288963, 1084.938187, 1346.340765,
-        1670.725094, 2073.265857, 2572.793890, 3192.677089,
-        3961.913557, 4916.488138, 6101.055781, 7571.030499,
-        9395.177633, 11658.830694, 14467.883255, 17953.742649,
+        22.279477,
+        27.647445,
+        34.308758,
+        42.575033,
+        52.832966,
+        65.562423,
+        81.358886,
+        100.961314,
+        125.286707,
+        155.473006,
+        192.932324,
+        239.417006,
+        297.101603,
+        368.684598,
+        457.514640,
+        567.747193,
+        704.538930,
+        874.288963,
+        1084.938187,
+        1346.340765,
+        1670.725094,
+        2073.265857,
+        2572.793890,
+        3192.677089,
+        3961.913557,
+        4916.488138,
+        6101.055781,
+        7571.030499,
+        9395.177633,
+        11658.830694,
+        14467.883255,
+        17953.742649,
     ];
 
+    let steps = VIS_BAND_CENTERS_HZ.len();
+    let mut goertzel_vec: Vec<GoertzelIIR> = Vec::with_capacity(steps);
+
     for step in VIS_BAND_CENTERS_HZ {
-        let g = GoertzelIIR::new(SAMPLE_RATE, step, 0.99);
+        let g = GoertzelIIR::new(SAMPLE_RATE, step, 0.96);
         goertzel_vec.push(g);
     }
 
     const SLEEP_DURATION: Duration = Duration::from_millis(10);
 
-    let mut total_read = 0u64;
-    let mut normalized_magnitudes : Vec<f32> = Vec::with_capacity(steps);
-    for _ in 0..steps { normalized_magnitudes.push(0.0); }
+    let mut normalized_magnitudes: Vec<f32> = Vec::with_capacity(steps);
+    for _ in 0..steps {
+        normalized_magnitudes.push(0.0);
+    }
 
-    const DC_FILTER_ALPHA: f32 = 0.01;
-    const PCM_SCALER: f32 = 64.0; // Scales 12-bit to ~16-bit range
-    const VISUALIZATION_GAIN: f32 = 120.0;
-
-    // State Variable (Must live outside the main loop to maintain "memory")
-    let mut running_dc_bias = 2048.0;
+    const VISUALIZATION_GAIN: f32 = 60.0;
 
     display.clear(Rgb565::BLACK).expect("Display to clear");
 
+    let mut last_time: Option<std::time::Instant> = None;
+    let mut samples_acc: usize = 0;
+
     loop {
-        let mut chunks_processed = 0;
-
-        // We want to process roughly ~80 chunks of audio before updating the screen.
-        // This allows the filters to accumulate enough energy to be accurate.
         'read_loop: while let Ok(num_read) = adc.read(&mut samples, 10) {
+            if last_time.is_none() {
+                last_time = Some(std::time::Instant::now());
+            }
 
-            // 1. CRITICAL FIX: Only look at valid data!
-            // The buffer 'samples' is likely 512 long, but 'num_read' might be only 128.
-            // If you iterate the whole buffer, you feed zeros/garbage to the filter.
+            // Increment by number of samples read in this chunk
+            samples_acc += num_read;
+
+            let now = std::time::Instant::now();
+            let elapsed = now.duration_since(last_time.unwrap()).as_secs_f32();
+
+            // Print every 1 second
+            if elapsed >= 1.0 {
+                let real_rate = samples_acc as f32 / elapsed;
+                info!(">>> REAL HARDWARE RATE: {:.1} Hz <<<", real_rate);
+
+                last_time = Some(now);
+                samples_acc = 0;
+            }
+
             let valid_data = &samples[0..num_read];
 
             for sample in valid_data.iter() {
                 let raw_val = sample.data() as f32;
+                let sample_i16 = raw_val.clamp(i16::MIN as f32, i16::MAX as f32) as i16;
 
-                // 2. High-Pass Filter (DC Removal)
-                running_dc_bias = running_dc_bias + DC_FILTER_ALPHA * (raw_val - running_dc_bias);
-                let centered = raw_val - running_dc_bias;
-
-                // 3. Scale & Clamp
-                // We multiply to get it into "Loudness" range of i16, then clamp to avoid wrapping.
-                let scaled_signal = (centered * PCM_SCALER);
-                let sample_i16 = scaled_signal.clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-
-                // 4. Update Filters
                 for g in goertzel_vec.iter_mut() {
                     g.update(sample_i16);
                 }
             }
-
-            total_read += num_read as u64;
-            chunks_processed += 1;
-
+            // If num_read is below 512 we've exhausted the available samples.
+            // Move on to visualizing and letting the watchdog task reset.
             if num_read < 512 {
                 break 'read_loop;
             }
@@ -204,16 +222,10 @@ fn main() -> anyhow::Result<()> {
             normalized_magnitudes[i] = g.magnitude_normalized() * VISUALIZATION_GAIN;
         }
 
-        // info!("{:?}", normalized_magnitudes);
-
         // 6. Visualization
         draw_equalizer(&mut display, &normalized_magnitudes).expect("Display to draw");
 
-        // Optional: Log the 10kHz bin (approx index 29 or 30) to debug
-        // info!("10kHz: {:.5}", normalized_magnitudes[29]);
-
-        // Note: Sleep creates a "gap" in audio time.
-        // The filters might glitch slightly when the next loop starts, but for visuals it's okay.
+        // Put this thread to sleep so the watchdog doesn't reset us.
         sleep(SLEEP_DURATION);
     }
 }
@@ -228,10 +240,7 @@ fn main() -> anyhow::Result<()> {
 /// # Arguments
 /// * `display`: The display target.
 /// * `magnitudes`: Slice of 32 raw magnitudes.
-pub fn draw_equalizer<D>(
-    display: &mut D,
-    magnitudes: &[f32],
-) -> Result<(), D::Error>
+pub fn draw_equalizer<D>(display: &mut D, magnitudes: &[f32]) -> Result<(), D::Error>
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -262,7 +271,6 @@ where
 
     // 3. Draw Loop
     for (i, &val) in magnitudes.iter().enumerate().take(32) {
-
         // Normalize: Current Value / Max Value of this frame
         let normalized = val / max_magnitude;
 
@@ -278,10 +286,7 @@ where
 
         // Draw "Sky" (Eraser) - Clears old high bars
         if bar_top_y > 0 {
-            Rectangle::new(
-                Point::new(x_pos, 0),
-                Size::new(BAR_WIDTH, bar_top_y as u32),
-            )
+            Rectangle::new(Point::new(x_pos, 0), Size::new(BAR_WIDTH, bar_top_y as u32))
                 .into_styled(bg_style)
                 .draw(display)?;
         }
@@ -292,8 +297,8 @@ where
                 Point::new(x_pos, bar_top_y),
                 Size::new(BAR_WIDTH, bar_height),
             )
-                .into_styled(bar_style)
-                .draw(display)?;
+            .into_styled(bar_style)
+            .draw(display)?;
         }
     }
 
@@ -303,10 +308,10 @@ where
 pub struct GoertzelIIR {
     s1: f32,
     s2: f32,
-    a1: f32, // 2*r*cos(w0)
-    a2: f32, // -r^2,
-    coeff: f32,     // = 2*cos(w0)  (for power/mag formula)
-    r: f32,         // keep r if you want normalization
+    a1: f32,    // 2*r*cos(w0)
+    a2: f32,    // -r^2,
+    coeff: f32, // = 2*cos(w0)  (for power/mag formula)
+    r: f32,     // keep r if you want normalization
 }
 
 impl GoertzelIIR {
@@ -317,17 +322,29 @@ impl GoertzelIIR {
         let coeff = 2.0 * c;
         let a1 = 2.0 * r * c;
         let a2 = -r * r;
-        Self { s1: 0.0, s2: 0.0, a1, a2, coeff, r }
+        Self {
+            s1: 0.0,
+            s2: 0.0,
+            a1,
+            a2,
+            coeff,
+            r,
+        }
     }
     /// Feed one i16, get instantaneous magnitude (leaky window).
     pub fn update(&mut self, xi: i16) {
+        // NB: If you're working with 16-bit ADCs, you'll need to scale the input:
         // let x = (xi as f32) / 32768.0;
+        // Or, if you're using 12-bit ADCs:
         let x = (xi as f32 - 2048.0) / 2048.0;
         let s0 = x + self.a1 * self.s1 + self.a2 * self.s2;
         self.s2 = self.s1;
         self.s1 = s0;
     }
-    pub fn reset(&mut self){ self.s1=0.0; self.s2=0.0; }
+    pub fn reset(&mut self) {
+        self.s1 = 0.0;
+        self.s2 = 0.0;
+    }
 
     pub fn magnitude_normalized(&self) -> f32 {
         // crude but useful: compensate build-up ~ 1/(1-r)
